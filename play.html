@@ -1,0 +1,288 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>PRESENT Viewer</title>
+  <style>
+    :root {
+      --bg: #ffffff;
+      --surface: #fafafa;
+      --border: #e2e5ea;
+      --border-strong: #cbd2d9;
+      --text: #111827;
+      --muted: #6b7280;
+      --accent: #2563eb;
+      --accent-hover: #1d4ed8;
+      --danger: #dc2626;
+      --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+      --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+    }
+
+    * {
+      box-sizing: border-box;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      font-family: var(--sans);
+      font-size: 14px;
+    }
+
+    .viewer-shell {
+      display: grid;
+      grid-template-rows: auto 1fr auto;
+      height: 100vh;
+    }
+
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 12px 20px;
+      border-bottom: 1px solid var(--border);
+      background: var(--bg);
+    }
+
+    .title {
+      font-weight: 700;
+      font-size: 15px;
+      letter-spacing: -0.01em;
+    }
+
+    .controls {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    button.primary {
+      font-family: var(--sans);
+      font-size: 13px;
+      font-weight: 500;
+      padding: 8px 14px;
+      border-radius: 6px;
+      border: 1px solid var(--accent);
+      background: var(--accent);
+      color: #ffffff;
+      cursor: pointer;
+      transition: background 0.15s, border-color 0.15s;
+    }
+
+    button.primary:hover {
+      background: var(--accent-hover);
+      border-color: var(--accent-hover);
+    }
+
+    .stage {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      padding: 24px;
+      min-height: 0;
+      background: var(--surface);
+    }
+
+    .frame-box {
+      width: 100%;
+      height: 100%;
+      max-width: 1100px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      border: 1px solid var(--border-strong);
+      border-radius: 8px;
+      background: var(--bg);
+      padding: 16px;
+      box-shadow: 0 2px 10px rgba(0, 0, 0, 0.04);
+      overflow: hidden;
+    }
+
+    .frame-image {
+      max-width: 100%;
+      max-height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+
+    .placeholder {
+      text-align: center;
+      color: var(--muted);
+      line-height: 1.6;
+    }
+
+    .error-text {
+      color: var(--danger);
+    }
+
+    .statusbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 20px;
+      border-top: 1px solid var(--border);
+      background: var(--bg);
+      font-family: var(--mono);
+      font-size: 12px;
+      color: var(--muted);
+    }
+  </style>
+</head>
+<body>
+  <div class="viewer-shell">
+    <header class="toolbar">
+      <div class="title">PRESENT Viewer</div>
+      <div class="controls">
+        <input id="fileInput" type="file" accept=".present,.PRESENT" hidden />
+        <button id="openBtn" type="button" class="primary">Open .PRESENT File</button>
+      </div>
+    </header>
+
+    <main class="stage">
+      <div class="frame-box">
+        <img id="frameImg" class="frame-image" alt="Presentation frame" hidden />
+        <div id="placeholder" class="placeholder">
+          Click <strong>Open .PRESENT File</strong> to load and play an animation.
+        </div>
+      </div>
+    </main>
+
+    <footer class="statusbar">
+      <span id="statusText">No file loaded</span>
+      <span id="frameText">Frame 0 / 0</span>
+    </footer>
+  </div>
+
+  <script>
+    (() => {
+      const fileInput = document.getElementById('fileInput');
+      const openBtn = document.getElementById('openBtn');
+      const frameImg = document.getElementById('frameImg');
+      const placeholder = document.getElementById('placeholder');
+      const statusText = document.getElementById('statusText');
+      const frameText = document.getElementById('frameText');
+
+      let frameUrls = [];
+      let currentIndex = 0;
+      let loopTimer = null;
+
+      function stopLoop() {
+        if (loopTimer !== null) {
+          clearInterval(loopTimer);
+          loopTimer = null;
+        }
+      }
+
+      function clearFrames() {
+        stopLoop();
+        for (const url of frameUrls) {
+          URL.revokeObjectURL(url);
+        }
+        frameUrls = [];
+        currentIndex = 0;
+        frameImg.removeAttribute('src');
+        frameImg.hidden = true;
+      }
+
+      function showMessage(msg, isError = false) {
+        placeholder.textContent = msg;
+        placeholder.className = isError ? 'placeholder error-text' : 'placeholder';
+        placeholder.hidden = false;
+      }
+
+      function renderFrame() {
+        if (frameUrls.length === 0) return;
+        frameImg.src = frameUrls[currentIndex];
+        frameImg.hidden = false;
+        placeholder.hidden = true;
+        frameText.textContent = `Frame ${currentIndex + 1} / ${frameUrls.length}`;
+      }
+
+      async function loadPresentFile(file) {
+        clearFrames();
+        frameText.textContent = 'Frame 0 / 0';
+
+        try {
+          const buffer = await file.arrayBuffer();
+          if (buffer.byteLength < 12) {
+            throw new Error('Invalid file: smaller than 12-byte header.');
+          }
+
+          const view = new DataView(buffer);
+          const version = view.getInt32(0, true);
+          const delayMs = view.getInt32(4, true);
+          const totalImages = view.getInt32(8, true);
+
+          if (totalImages < 0) {
+            throw new Error('Invalid file: negative image count.');
+          }
+
+          let offset = 12;
+          const urls = [];
+
+          for (let i = 0; i < totalImages; i++) {
+            if (offset + 4 > buffer.byteLength) {
+              throw new Error(`Unexpected end of file reading frame #${i + 1} length.`);
+            }
+
+            const len = view.getInt32(offset, true);
+            offset += 4;
+
+            if (len < 0 || offset + len > buffer.byteLength) {
+              throw new Error(`Invalid byte length for frame #${i + 1}.`);
+            }
+
+            const bytes = new Uint8Array(buffer, offset, len);
+            offset += len;
+
+            const blob = new Blob([bytes]);
+            urls.push(URL.createObjectURL(blob));
+          }
+
+          frameUrls = urls;
+          currentIndex = 0;
+
+          if (frameUrls.length === 0) {
+            showMessage('This .PRESENT file contains 0 images.');
+            statusText.textContent = `${file.name} (v${version}, 0 frames)`;
+            return;
+          }
+
+          const intervalMs = delayMs > 0 ? Math.max(16, delayMs) : 1000;
+          statusText.textContent = `${file.name} · v${version} · ${intervalMs} ms/frame`;
+          renderFrame();
+
+          if (frameUrls.length > 1) {
+            loopTimer = setInterval(() => {
+              currentIndex = (currentIndex + 1) % frameUrls.length;
+              renderFrame();
+            }, intervalMs);
+          }
+        } catch (err) {
+          clearFrames();
+          showMessage(err.message, true);
+          statusText.textContent = 'Error loading file';
+        }
+      }
+
+      openBtn.addEventListener('click', () => fileInput.click());
+
+      fileInput.addEventListener('change', (e) => {
+        const file = e.target.files[0];
+        if (file) {
+          loadPresentFile(file);
+          fileInput.value = '';
+        }
+      });
+
+      window.addEventListener('beforeunload', clearFrames);
+    })();
+  </script>
+</body>
+</html>
